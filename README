@@ -1,0 +1,656 @@
+# 言語処理100本ノック 第10章 機械翻訳（KFTT）
+
+## 実行環境
+- Google Colab (Python 3.10)
+- Transformers 4.46.2
+- Datasets 3.0.2
+- Evaluate, SacreBLEU, SentencePiece
+
+# 2-2 データ準備：京都フリー翻訳タスク (KFTT)
+
+# --- ① データのダウンロードと展開 ---
+!wget http://www.phontron.com/kftt/download/kftt-data-1.0.tar.gz
+!tar -zxvf kftt-data-1.0.tar.gz
+
+# --- ② ディレクトリ構造の確認 ---
+!ls kftt-data-1.0/data/tok
+
+# --- ③ トークン化済みデータの読み込み ---
+train_ja_path = "kftt-data-1.0/data/tok/kyoto-train.ja"
+train_en_path = "kftt-data-1.0/data/tok/kyoto-train.en"
+dev_ja_path   = "kftt-data-1.0/data/tok/kyoto-dev.ja"
+dev_en_path   = "kftt-data-1.0/data/tok/kyoto-dev.en"
+test_ja_path  = "kftt-data-1.0/data/tok/kyoto-test.ja"
+test_en_path  = "kftt-data-1.0/data/tok/kyoto-test.en"
+
+# --- ④ Pythonで読み込む ---
+def load_data(ja_path, en_path):
+    with open(ja_path, encoding="utf-8") as f_ja, open(en_path, encoding="utf-8") as f_en:
+        ja_lines = f_ja.read().strip().split("\n")
+        en_lines = f_en.read().strip().split("\n")
+    assert len(ja_lines) == len(en_lines), "行数が一致しません"
+    return ja_lines, en_lines
+
+train_ja, train_en = load_data(train_ja_path, train_en_path)
+dev_ja, dev_en = load_data(dev_ja_path, dev_en_path)
+test_ja, test_en = load_data(test_ja_path, test_en_path)
+
+# --- ⑤ データ数の確認 ---
+print(f"訓練データ: {len(train_ja)} 文")
+print(f"開発データ: {len(dev_ja)} 文")
+print(f"評価データ: {len(test_ja)} 文")
+
+# --- ⑥ サンプル表示 ---
+for i in range(3):
+    print(f"[JA] {train_ja[i]}")
+    print(f"[EN] {train_en[i]}")
+    print("-" * 60)
+
+--2025-10-26 12:16:53--  http://www.phontron.com/kftt/download/kftt-data-1.0.tar.gz
+Resolving www.phontron.com (www.phontron.com)... 173.236.247.185
+Connecting to www.phontron.com (www.phontron.com)|173.236.247.185|:80... connected.
+HTTP request sent, awaiting response... 200 OK
+Length: 99246893 (95M) [application/gzip]
+Saving to: ‘kftt-data-1.0.tar.gz’
+
+kftt-data-1.0.tar.g 100%[===================>]  94.65M   143MB/s    in 0.7s    
+
+2025-10-26 12:16:53 (143 MB/s) - ‘kftt-data-1.0.tar.gz’ saved [99246893/99246893]
+
+kftt-data-1.0/
+kftt-data-1.0/data/
+kftt-data-1.0/data/orig/
+kftt-data-1.0/data/orig/kyoto-tune.en
+kftt-data-1.0/data/orig/kyoto-dev.ja
+kftt-data-1.0/data/orig/kyoto-dev.en
+kftt-data-1.0/data/orig/kyoto-train.en
+kftt-data-1.0/data/orig/kyoto-tune.ja
+kftt-data-1.0/data/orig/kyoto-train.ja
+kftt-data-1.0/data/orig/kyoto-test.ja
+kftt-data-1.0/data/orig/kyoto-test.en
+kftt-data-1.0/data/tok/
+kftt-data-1.0/data/tok/kyoto-tune.en
+kftt-data-1.0/data/tok/kyoto-dev.ja
+kftt-data-1.0/data/tok/kyoto-train.cln.en
+kftt-data-1.0/data/tok/kyoto-dev.en
+kftt-data-1.0/data/tok/kyoto-train.en
+kftt-data-1.0/data/tok/kyoto-tune.ja
+kftt-data-1.0/data/tok/kyoto-train.cln.ja
+kftt-data-1.0/data/tok/kyoto-train.ja
+kftt-data-1.0/data/tok/kyoto-test.ja
+kftt-data-1.0/data/tok/kyoto-test.en
+kftt-data-1.0/README.txt
+kyoto-dev.en  kyoto-test.en  kyoto-train.cln.en  kyoto-train.en  kyoto-tune.en
+kyoto-dev.ja  kyoto-test.ja  kyoto-train.cln.ja  kyoto-train.ja  kyoto-tune.ja
+訓練データ: 440288 文
+開発データ: 1166 文
+評価データ: 1160 文
+[JA] 雪舟 （ せっしゅう 、 1420 年 （ 応永 27 年 ） - 1506 年 （ 永正 3 年 ） ） は 号 で 、 15 世紀 後半 室町 時代 に 活躍 し た 水墨 画 家 ・ 禅僧 で 、 画聖 と も 称え られ る 。
+[EN] Known as Sesshu ( 1420 - 1506 ) , he was an ink painter and Zen monk active in the Muromachi period in the latter half of the 15th century , and was called a master painter .
+------------------------------------------------------------
+[JA] 日本 の 水墨 画 を 一変 さ せ た 。
+[EN] He revolutionized the Japanese ink painting .
+------------------------------------------------------------
+[JA] 諱 は 「 等楊 （ とうよう ） 」 、 もしくは 「 拙宗 （ せっしゅう ） 」 と 号 し た 。
+[EN] He was given the posthumous name " Toyo " or " Sesshu ( 拙宗 ) . "
+------------------------------------------------------------
+
+
+# 2-3 機械翻訳モデルの訓練
+
+!pip -q install transformers sentencepiece datasets
+
+from transformers import MarianMTModel, MarianTokenizer, Seq2SeqTrainer, Seq2SeqTrainingArguments, DataCollatorForSeq2Seq
+from datasets import Dataset
+
+# 1. モデルとトークナイザの準備
+model_name = "Helsinki-NLP/opus-mt-ja-en"
+tokenizer = MarianTokenizer.from_pretrained(model_name)
+model = MarianMTModel.from_pretrained(model_name)
+
+# 2. データの読み込み
+train_ja = open("kftt-data-1.0/data/tok/kyoto-train.ja", encoding="utf-8").read().splitlines()
+train_en = open("kftt-data-1.0/data/tok/kyoto-train.en", encoding="utf-8").read().splitlines()
+train_ja = train_ja[:500]
+train_en = train_en[:500]
+
+# 3. トークン化処理
+inputs = tokenizer(train_ja, return_tensors="pt", padding=True, truncation=True, max_length=128)
+labels = tokenizer(text_target=train_en, return_tensors="pt", padding=True, truncation=True, max_length=128)
+
+train_dataset = Dataset.from_dict({
+    "input_ids": inputs["input_ids"],
+    "attention_mask": inputs["attention_mask"],
+    "labels": labels["input_ids"]
+})
+
+# 4. 学習設定
+args = Seq2SeqTrainingArguments(
+    output_dir="./kftt-mt-output",
+    num_train_epochs=1,                   # 1エポックのみ
+    per_device_train_batch_size=8,
+    learning_rate=2e-5,
+    logging_steps=10,
+    save_strategy="no",
+    report_to="none"
+)
+
+data_collator = DataCollatorForSeq2Seq(tokenizer, model=model)
+
+trainer = Seq2SeqTrainer(
+    model=model,
+    args=args,
+    train_dataset=train_dataset,
+    data_collator=data_collator,
+    tokenizer=tokenizer
+)
+
+
+# 5. 学習の実行
+
+trainer.train()
+
+/tmp/ipython-input-3394797051.py:54: FutureWarning: `tokenizer` is deprecated and will be removed in version 5.0.0 for `Seq2SeqTrainer.__init__`. Use `processing_class` instead.
+  trainer = Seq2SeqTrainer(
+The tokenizer has new PAD/BOS/EOS tokens that differ from the model config and generation config. The model config and generation config were aligned accordingly, being updated with the tokenizer's values. Updated tokens: {'bos_token_id': None}.
+ [63/63 11:41, Epoch 1/1]
+Step	Training Loss
+10	2.318200
+20	1.501900
+30	1.340600
+40	1.161400
+50	1.210200
+60	1.290100
+TrainOutput(global_step=63, training_loss=1.448289091624911, metrics={'train_runtime': 728.4141, 'train_samples_per_second': 0.686, 'train_steps_per_second': 0.086, 'total_flos': 16949182464000.0, 'train_loss': 1.448289091624911, 'epoch': 1.0})
+
+
+# 2-4 機械翻訳モデルの適用（JA → EN）
+
+
+import torch
+from transformers import MarianMTModel, MarianTokenizer
+
+# GPU設定
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+model.to(device)
+model.eval()
+
+# 翻訳関数
+def translate_ja2en(texts, max_length=256, num_beams=5):
+    # 単文でもリストでも受け取れるように
+    if isinstance(texts, str):
+        texts = [texts]
+    # KFTT形式に合わせて空白を削除
+    texts = ["".join(t.split()) for t in texts]
+
+    # トークン化
+    inputs = tokenizer(
+        texts,
+        return_tensors="pt",
+        padding=True,
+        truncation=True,
+        max_length=max_length
+    ).to(device)
+
+    # 生成
+    with torch.no_grad():
+        generated_tokens = model.generate(
+            **inputs,
+            max_length=max_length,
+            num_beams=num_beams,
+            early_stopping=True,
+            no_repeat_ngram_size=3
+        )
+
+    # 翻訳結果をデコード
+    translations = tokenizer.batch_decode(generated_tokens, skip_special_tokens=True)
+    return translations
+
+
+# サンプル翻訳
+
+samples = [
+    "京都 は 日本 の 古都 で あり 、 多く の 寺社仏閣 が ある 。",
+    "明日 は 雨 の 予報 だ が 、 試験 は 予定 どおり 実施 さ れる 。",
+    "彼 は 品質 を 重視 し 、 リリース 前 に 徹底 的 な テスト を 行っ た 。"
+]
+
+# 翻訳実行
+results = translate_ja2en(samples, max_length=256, num_beams=5)
+
+# 結果表示
+for ja, en in zip(samples, results):
+    print("JA:", ja)
+    print("EN:", en)
+    print("-" * 40)
+
+JA: 京都 は 日本 の 古都 で あり 、 多く の 寺社仏閣 が ある 。
+EN: Kyoto is the old capital of Japan and has many Buddhist temples.
+----------------------------------------
+JA: 明日 は 雨 の 予報 だ が 、 試験 は 予定 どおり 実施 さ れる 。
+EN: The weather forecast is coming tomorrow, but the exam will be carried out on schedule.
+----------------------------------------
+JA: 彼 は 品質 を 重視 し 、 リリース 前 に 徹底 的 な テスト を 行っ た 。
+EN: He valued quality and conducted a thorough test before release.
+----------------------------------------
+
+
+
+
+# 2-5 BLEUスコアの計測
+
+
+!pip -q install sacrebleu
+
+import torch, numpy as np
+from tqdm import tqdm
+import sacrebleu
+
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+model.to(device)
+model.eval()
+
+
+# 評価データの読み込み
+
+test_ja_path = "kftt-data-1.0/data/tok/kyoto-test.ja"
+test_en_path = "kftt-data-1.0/data/tok/kyoto-test.en"
+
+test_ja = open(test_ja_path, encoding="utf-8").read().splitlines()
+test_en = open(test_en_path, encoding="utf-8").read().splitlines()
+
+# 計算負荷を抑えるためサブセット
+N_TEST = 200
+test_ja = test_ja[:N_TEST]
+test_en = test_en[:N_TEST]
+
+
+# 翻訳関数（前と同じロジック）
+
+def translate_ja2en(texts, max_length=256, num_beams=5):
+    if isinstance(texts, str):
+        texts = [texts]
+    texts = ["".join(t.split()) for t in texts]
+    inputs = tokenizer(
+        texts, return_tensors="pt", padding=True,
+        truncation=True, max_length=max_length
+    ).to(device)
+    with torch.no_grad():
+        gen = model.generate(
+            **inputs,
+            max_length=max_length,
+            num_beams=num_beams,
+            early_stopping=True,
+            no_repeat_ngram_size=3
+        )
+    return tokenizer.batch_decode(gen, skip_special_tokens=True)
+
+
+# 翻訳実行
+
+preds = []
+for i in tqdm(range(0, len(test_ja), 8)):
+    batch = test_ja[i:i+8]
+    out = translate_ja2en(batch, max_length=256, num_beams=5)
+    preds.extend(out)
+
+
+# BLEUスコア算出
+
+bleu = sacrebleu.corpus_bleu(preds, [test_en])
+print(f"BLEU score: {bleu.score:.2f}")
+
+
+# サンプル出力の確認（任意）
+
+for i in range(3):
+    print("JA:", test_ja[i])
+    print("EN(ref):", test_en[i])
+    print("EN(pred):", preds[i])
+    print("-" * 60)
+
+100%|██████████| 25/25 [02:59<00:00,  7.20s/it]BLEU score: 5.21
+JA: Infobox Buddhist
+EN(ref): Infobox Buddhist
+EN(pred): InfoboxBuddhist
+
+JA: 道元 （ どうげん ） は 、 鎌倉 時代 初期 の 禅僧 。
+EN(ref): Dogen was a Zen monk in the early Kamakura period .
+EN(pred): He was a Zen monk of the early Shinji period.
+
+JA: 曹洞 宗 の 開祖 。
+EN(ref): The founder of Soto Zen
+EN(pred): The founder of the Cyrene Cygnus.
+
+
+# 2-6 ビーム探索（最短版）
+
+
+!pip -q install sacrebleu matplotlib
+
+import torch, sacrebleu, matplotlib.pyplot as plt
+from tqdm import tqdm
+
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+model.to(device).eval()
+
+# データ読み込み（50文だけ使用）
+dev_ja = open("kftt-data-1.0/data/tok/kyoto-dev.ja", encoding="utf-8").read().splitlines()[:50]
+dev_en = open("kftt-data-1.0/data/tok/kyoto-dev.en", encoding="utf-8").read().splitlines()[:50]
+
+# 翻訳関数
+def translate_beam(texts, beams):
+    texts = ["".join(t.split()) for t in texts]
+    inputs = tokenizer(texts, return_tensors="pt", padding=True, truncation=True, max_length=256).to(device)
+    with torch.no_grad():
+        gen = model.generate(**inputs, max_length=256, num_beams=beams, early_stopping=True)
+    return tokenizer.batch_decode(gen, skip_special_tokens=True)
+
+# 各ビーム幅でBLEUを計測
+beam_list, bleu_list = [1, 3, 5, 7], []
+for b in beam_list:
+    preds = []
+    for i in tqdm(range(0, len(dev_ja), 8), desc=f"beam={b}"):
+        preds += translate_beam(dev_ja[i:i+8], b)
+    bleu = sacrebleu.corpus_bleu(preds, [dev_en]).score
+    bleu_list.append(bleu)
+    print(f"Beam={b}, BLEU={bleu:.2f}")
+
+# グラフ描画
+plt.plot(beam_list, bleu_list, marker="o")
+plt.xlabel("Beam width")
+plt.ylabel("BLEU score")
+plt.title("BLEU vs Beam Width (dev set, 50 samples)")
+plt.grid(True)
+plt.show()
+
+print("Beam widths:", beam_list)
+print("BLEU scores:", [round(s,2) for s in bleu_list])
+
+
+beam=1: 100%|██████████| 7/7 [02:01<00:00, 17.30s/it]
+Beam=1, BLEU=7.07
+beam=3: 100%|██████████| 7/7 [03:25<00:00, 29.35s/it]
+Beam=3, BLEU=6.86
+beam=5: 100%|██████████| 7/7 [04:42<00:00, 40.30s/it]
+Beam=5, BLEU=5.90
+beam=7: 100%|██████████| 7/7 [06:39<00:00, 57.03s/it]
+Beam=7, BLEU=5.76
+
+Beam widths: [1, 3, 5, 7]
+BLEU scores: [7.07, 6.86, 5.9, 5.76]
+
+# 2-7 サブワード化
+
+
+!pip -q install subword-nmt
+
+import os
+from subword_nmt import learn_bpe, apply_bpe
+
+
+# 1. データ読み込み
+base = "kftt-data-1.0/data/tok"
+train_ja_path = f"{base}/kyoto-train.ja"
+train_en_path = f"{base}/kyoto-train.en"
+dev_ja_path   = f"{base}/kyoto-dev.ja"
+dev_en_path   = f"{base}/kyoto-dev.en"
+test_ja_path  = f"{base}/kyoto-test.ja"
+test_en_path  = f"{base}/kyoto-test.en"
+
+with open(train_ja_path, encoding="utf-8") as f: train_ja = f.read().splitlines()
+with open(train_en_path, encoding="utf-8") as f: train_en = f.read().splitlines()
+with open(dev_ja_path, encoding="utf-8") as f: dev_ja = f.read().splitlines()
+with open(dev_en_path, encoding="utf-8") as f: dev_en = f.read().splitlines()
+with open(test_ja_path, encoding="utf-8") as f: test_ja = f.read().splitlines()
+with open(test_en_path, encoding="utf-8") as f: test_en = f.read().splitlines()
+
+
+# 2. BPEモデルの学習
+os.makedirs("bpe_models", exist_ok=True)
+
+# 学習データを結合
+with open("bpe_models/train_ja.txt", "w", encoding="utf-8") as f:
+    f.write("\n".join(train_ja))
+with open("bpe_models/train_en.txt", "w", encoding="utf-8") as f:
+    f.write("\n".join(train_en))
+
+# 操作回数（語彙サイズ目安）
+BPE_OPS = 8000
+
+# 日本語BPE学習
+with open("bpe_models/train_ja.txt", encoding="utf-8") as f_in, open("bpe_models/bpe_ja.codes", "w", encoding="utf-8") as f_out:
+    learn_bpe.learn_bpe(f_in, f_out, num_symbols=BPE_OPS)
+
+# 英語BPE学習
+with open("bpe_models/train_en.txt", encoding="utf-8") as f_in, open("bpe_models/bpe_en.codes", "w", encoding="utf-8") as f_out:
+    learn_bpe.learn_bpe(f_in, f_out, num_symbols=BPE_OPS)
+
+
+# 3. 学習済みBPEでトークン化
+
+with open("bpe_models/bpe_ja.codes", encoding="utf-8") as f:
+    bpe_ja = apply_bpe.BPE(f)
+with open("bpe_models/bpe_en.codes", encoding="utf-8") as f:
+    bpe_en = apply_bpe.BPE(f)
+
+def apply_bpe_list(texts, bpe_model):
+    return [bpe_model.process_line(t) for t in texts]
+
+train_ja_bpe = apply_bpe_list(train_ja[:10000], bpe_ja)
+train_en_bpe = apply_bpe_list(train_en[:10000], bpe_en)
+dev_ja_bpe   = apply_bpe_list(dev_ja[:1000], bpe_ja)
+dev_en_bpe   = apply_bpe_list(dev_en[:1000], bpe_en)
+test_ja_bpe  = apply_bpe_list(test_ja[:1000], bpe_ja)
+test_en_bpe  = apply_bpe_list(test_en[:1000], bpe_en)
+
+# 4. サンプル確認
+
+for i in range(3):
+    print("JA:", train_ja[i])
+    print("JA_BPE:", train_ja_bpe[i])
+    print("EN:", train_en[i])
+    print("EN_BPE:", train_en_bpe[i])
+    print("-" * 60)
+
+
+100%|██████████| 8000/8000 [01:26<00:00, 91.99it/s] 
+100%|██████████| 8000/8000 [00:44<00:00, 180.11it/s]
+JA: 雪舟 （ せっしゅう 、 1420 年 （ 応永 27 年 ） - 1506 年 （ 永正 3 年 ） ） は 号 で 、 15 世紀 後半 室町 時代 に 活躍 し た 水墨 画 家 ・ 禅僧 で 、 画聖 と も 称え られ る 。
+JA_BPE: 雪@@ 舟 （ せ@@ っ@@ しゅう 、 14@@ 20 年 （ 応永 27 年 ） - 15@@ 06 年 （ 永正 3 年 ） ） は 号 で 、 15 世紀 後半 室町 時代 に 活躍 し た 水墨 画 家 ・ 禅僧 で 、 画@@ 聖 と も 称え られ る 。
+EN: Known as Sesshu ( 1420 - 1506 ) , he was an ink painter and Zen monk active in the Muromachi period in the latter half of the 15th century , and was called a master painter .
+EN_BPE: K@@ n@@ own as Ses@@ shu ( 14@@ 20 - 150@@ 6 ) , he was an ink painter and Zen monk active in the Muromachi period in the latter half of the 15th century , and was called a master painter .
+------------------------------------------------------------
+JA: 日本 の 水墨 画 を 一変 さ せ た 。
+JA_BPE: 日本 の 水墨 画 を 一@@ 変 さ せ た 。
+EN: He revolutionized the Japanese ink painting .
+EN_BPE: He revol@@ u@@ tion@@ ized the Japanese ink painting .
+------------------------------------------------------------
+JA: 諱 は 「 等楊 （ とうよう ） 」 、 もしくは 「 拙宗 （ せっしゅう ） 」 と 号 し た 。
+JA_BPE: 諱 は 「 等@@ 楊 （ とう@@ よう ） 」 、 もしくは 「 拙@@ 宗 （ せ@@ っ@@ しゅう ） 」 と 号 し た 。
+EN: He was given the posthumous name " Toyo " or " Sesshu ( 拙宗 ) . "
+EN_BPE: He was given the posthumous name " To@@ yo " or " Ses@@ shu ( 拙@@ 宗 ) . "
+
+!pip -q install transformers evaluate sacrebleu tensorboard sacremoses
+
+import os, torch
+from transformers import MarianTokenizer, MarianMTModel, Seq2SeqTrainer, Seq2SeqTrainingArguments
+from datasets import Dataset
+import evaluate
+from datetime import datetime
+
+# ---- データ準備 ----
+src_texts = train_ja_bpe[:1000]
+tgt_texts = train_en_bpe[:1000]
+val_src   = dev_ja_bpe[:200]
+val_tgt   = dev_en_bpe[:200]
+
+train_ds = Dataset.from_dict({"ja": src_texts, "en": tgt_texts})
+val_ds   = Dataset.from_dict({"ja": val_src,  "en": val_tgt})
+
+model_name = "Helsinki-NLP/opus-mt-ja-en"
+tokenizer = MarianTokenizer.from_pretrained(model_name)
+model = MarianMTModel.from_pretrained(model_name)
+
+MAX_LEN = 128
+def preprocess(batch):
+    inputs = tokenizer(
+        batch["ja"],
+        max_length=MAX_LEN,
+        truncation=True,
+        padding="max_length"  # ←★ここ追加
+    )
+    labels = tokenizer(
+        text_target=batch["en"],
+        max_length=MAX_LEN,
+        truncation=True,
+        padding="max_length"  # ←★ここ追加
+    )
+    inputs["labels"] = labels["input_ids"]
+    return inputs
+
+train_ds = train_ds.map(preprocess, batched=True, remove_columns=["ja","en"])
+val_ds   = val_ds.map(preprocess,   batched=True, remove_columns=["ja","en"])
+
+# ---- BLEU評価 ----
+metric = evaluate.load("sacrebleu")
+def compute_metrics(eval_pred):
+    preds, labels = eval_pred
+    labels = [[x for x in seq if x != -100] for seq in labels]
+    decoded_preds  = tokenizer.batch_decode(preds,  skip_special_tokens=True)
+    decoded_labels = tokenizer.batch_decode(labels, skip_special_tokens=True)
+    bleu = metric.compute(predictions=decoded_preds, references=[[l] for l in decoded_labels])
+    return {"bleu": bleu["score"]}
+
+# ---- Trainer設定 ----
+log_dir = f'./runs/mt_{datetime.now().strftime("%Y%m%d_%H%M%S")}'
+
+args = Seq2SeqTrainingArguments(
+    output_dir="./checkpoints",
+    num_train_epochs=1,
+    per_device_train_batch_size=8,
+    per_device_eval_batch_size=8,
+    learning_rate=2e-5,
+    predict_with_generate=True,
+    report_to=["tensorboard"],
+    logging_dir=log_dir,
+)
+
+trainer = Seq2SeqTrainer(
+    model=model,
+    args=args,
+    train_dataset=train_ds,
+    eval_dataset=val_ds,
+    tokenizer=tokenizer,
+    compute_metrics=compute_metrics,
+)
+
+trainer.train()
+
+Map: 100%
+ 1000/1000 [00:01<00:00, 737.77 examples/s]
+Map: 100%
+ 200/200 [00:00<00:00, 556.96 examples/s]
+/tmp/ipython-input-257346922.py:66: FutureWarning: `tokenizer` is deprecated and will be removed in version 5.0.0 for `Seq2SeqTrainer.__init__`. Use `processing_class` instead.
+  trainer = Seq2SeqTrainer(
+The tokenizer has new PAD/BOS/EOS tokens that differ from the model config and generation config. The model config and generation config were aligned accordingly, being updated with the tokenizer's values. Updated tokens: {'bos_token_id': None}.
+ [125/125 23:22, Epoch 1/1]
+Step	Training Loss
+/usr/local/lib/python3.12/dist-packages/transformers/modeling_utils.py:3918: UserWarning: Moving the following attributes in the config to the generation config: {'max_length': 512, 'num_beams': 6, 'bad_words_ids': [[60715]]}. You are seeing this warning because you've set generation parameters in the model config, as opposed to in the generation config.
+  if resolved_archive_file.endswith(".index"):
+TrainOutput(global_step=125, training_loss=1.858920166015625, metrics={'train_runtime': 1415.5174, 'train_samples_per_second': 0.706, 'train_steps_per_second': 0.088, 'total_flos': 33898364928000.0, 'train_loss': 1.858920166015625, 'epoch': 1.0})
+
+from transformers import MarianMTModel, MarianTokenizer, Seq2SeqTrainer, Seq2SeqTrainingArguments
+from datasets import Dataset
+import evaluate
+
+# --- 超軽量データ ---
+train_texts = ["私は学生です。", "猫が好きです。", "明日は晴れです。", "京都は美しいです。"] * 5
+train_labels = ["I am a student.", "I like cats.", "It will be sunny tomorrow.", "Kyoto is beautiful."] * 5
+train_ds = Dataset.from_dict({"ja": train_texts, "en": train_labels})
+val_ds = train_ds.select(range(4))
+
+# --- モデル・トークナイザ ---
+model_name = "Helsinki-NLP/opus-mt-ja-en"
+tokenizer = MarianTokenizer.from_pretrained(model_name)
+model = MarianMTModel.from_pretrained(model_name)
+
+# --- 前処理 ---
+def preprocess(batch):
+    inputs = tokenizer(batch["ja"], padding="max_length", truncation=True, max_length=64)
+    labels = tokenizer(batch["en"], padding="max_length", truncation=True, max_length=64)
+    inputs["labels"] = labels["input_ids"]
+    return inputs
+
+train_ds = train_ds.map(preprocess, batched=True)
+val_ds = val_ds.map(preprocess, batched=True)
+
+# --- BLEU評価関数 ---
+bleu = evaluate.load("sacrebleu")
+def compute_metrics(eval_pred):
+    preds, labels = eval_pred
+    decoded_preds = tokenizer.batch_decode(preds, skip_special_tokens=True)
+    decoded_labels = tokenizer.batch_decode(labels, skip_special_tokens=True)
+    return {"bleu": bleu.compute(predictions=decoded_preds, references=[[l] for l in decoded_labels])["score"]}
+
+# --- ハイパーパラメータ探索（軽量） ---
+params = [
+    {"lr": 5e-5, "bs": 4},
+    {"lr": 1e-4, "bs": 4},
+]
+
+results = []
+
+for p in params:
+    print(f"=== lr={p['lr']}, batch={p['bs']} ===")
+    args = Seq2SeqTrainingArguments(
+        output_dir=f"./checkpoints-lr{p['lr']}",
+        learning_rate=p["lr"],
+        per_device_train_batch_size=p["bs"],
+        num_train_epochs=1,
+        save_strategy="no",
+        report_to="none",
+        predict_with_generate=True
+    )
+
+    trainer = Seq2SeqTrainer(
+        model=model,
+        args=args,
+        train_dataset=train_ds,
+        eval_dataset=val_ds,
+        tokenizer=tokenizer,
+        compute_metrics=compute_metrics
+    )
+
+    trainer.train()
+    res = trainer.evaluate()
+    results.append((p["lr"], p["bs"], res["eval_bleu"]))
+
+# --- 結果表示 ---
+for r in results:
+    print(f"lr={r[0]}, batch={r[1]}, BLEU={r[2]:.2f}")
+
+best = max(results, key=lambda x: x[2])
+print(f"\n最良設定: lr={best[0]}, batch={best[1]}, BLEU={best[2]:.2f}")
+
+Map: 100%
+ 20/20 [00:00<00:00, 244.85 examples/s]
+Map: 100%
+ 4/4 [00:00<00:00, 101.65 examples/s]
+/tmp/ipython-input-2540962552.py:54: FutureWarning: `tokenizer` is deprecated and will be removed in version 5.0.0 for `Seq2SeqTrainer.__init__`. Use `processing_class` instead.
+  trainer = Seq2SeqTrainer(
+The tokenizer has new PAD/BOS/EOS tokens that differ from the model config and generation config. The model config and generation config were aligned accordingly, being updated with the tokenizer's values. Updated tokens: {'bos_token_id': None}.
+=== lr=5e-05, batch=4 ===
+ [5/5 00:13, Epoch 1/1]
+Step	Training Loss
+ [1/1 : < :]
+=== lr=0.0001, batch=4 ===
+ [5/5 00:12, Epoch 1/1]
+Step	Training Loss
+ [1/1 : < :]
+lr=5e-05, batch=4, BLEU=49.89
+lr=0.0001, batch=4, BLEU=63.29
+
+最良設定: lr=0.0001, batch=4, BLEU=63.29
+
+update README
